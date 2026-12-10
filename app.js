@@ -116,16 +116,8 @@ const voices=['مشاری العفاسی','عبدالباسط، مجوّد'];
 function soundURLs(verse,voice){
   const {s,v}=verses[verse],track=`${String(s).padStart(3,'0')}${String(v).padStart(3,'0')}.mp3`;
   const file=`${voice===1?'AbdulBaset/Mujawwad':'Alafasy'}/mp3/${track}`;
-  return [`https://verses.quran.foundation/${file}`,`https://verses.quran.com/${file}`,
-    ...(voice===1?[]:[`https://cdn.islamic.network/quran/audio/128/ar.alafasy/${verse}.mp3`])];
+  return [`https://verses.quran.foundation/${file}`,`https://verses.quran.com/${file}`];
 }
-const savedAudio=new Map();
-function primeAudio(owner){
-  keysFor(owner).then(keys=>keys.forEach(key=>{if(!savedAudio.has(key))savedAudio.set(key,null)})).catch(()=>{});
-}
-const savedSound=(verse,voice,key)=>Promise.resolve(savedAudio.get(key)).then(blob=>
-  blob||get('audio',key).then(found=>found||get('audio',`${voice}:${verse}`))
-).catch(()=>null);
 function startAudio(source,rate,timeout){
   audio.src=source;
   audio.playbackRate=rate;
@@ -135,28 +127,13 @@ function startAudio(source,rate,timeout){
     new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('audio timeout')),timeout)})
   ]).finally(()=>clearTimeout(timer));
 }
-const soundKey=(verse,voice,owner=A.id)=>`${owner}:audio:${voice}:${verse}`;
 const keysFor=owner=>tx('audio','readonly',(store,set)=>{const request=store.getAllKeys();request.onsuccess=()=>set(request.result.filter(key=>typeof key==='string'&&key.startsWith(owner+':audio:')))});
-async function showDownloads(){
-  const owner=A.id,box=$('#downloads-list'),keys=await keysFor(owner);
-  if(!box?.isConnected||A?.id!==owner)return;
-  box.innerHTML=keys.map(key=>{
-    const [voice,verse]=key.slice((owner+':audio:').length).split(':').map(Number);
-    return verses[verse]?`<p>🔊 ${esc(voices[voice]||'قاری')} · ${addr(verse)} ${btn('removeSound','حذف',`data-voice="${voice}" data-verse="${verse}"`)}</p>`:'';
-  }).join('')||'هنوز صوتی برای این حساب ذخیره نشده است.';
-}
 async function play(v,keepQueue=false){
   const queued=keepQueue&&continuous;
   stop();
   continuous=queued;
-  const token=playVersion,voice=A.prefs.voice||0,key=soundKey(v,voice),rate=A.prefs.rate||1;
+  const token=playVersion,voice=A.prefs.voice||0,rate=A.prefs.rate||1;
   const sources=soundURLs(v,voice);
-  const local=savedSound(v,voice,key);
-  if(savedAudio.has(key)||!navigator.onLine){
-    const blob=await local;
-    if(token!==playVersion)return;
-    if(blob instanceof Blob&&blob.size)sources.unshift(objectURL=URL.createObjectURL(blob));
-  }
   const status=$('#soundStatus');
   if(status)status.textContent=`در حال بارگیری: ${addr(v)}`;
   for(const source of sources){
@@ -172,16 +149,7 @@ async function play(v,keepQueue=false){
       }
     }
   }
-  const blob=await local;
-  if(token!==playVersion)return;
-  if(!objectURL&&blob instanceof Blob&&blob.size){
-    try{
-      await startAudio(objectURL=URL.createObjectURL(blob),rate,5500);
-      if(token===playVersion&&status)status.textContent=`در حال پخش: ${addr(v)}`;
-      return;
-    }catch{if(token!==playVersion)return}
-  }
-  stop();note('صوت این آیه دریافت نشد. اتصال اینترنت یا فایل ذخیره‌شده را بررسی کنید.');
+  stop();note('صوت این آیه دریافت نشد. اتصال اینترنت را بررسی کنید.');
 }
 audio.addEventListener('ended',async()=>{
   if(continuous&&selection&&verses[selection].v<counts[verses[selection].s-1]){
@@ -191,22 +159,6 @@ audio.addEventListener('ended',async()=>{
   continuous=false;
   if($('#soundStatus'))$('#soundStatus').textContent='پخش آیه پایان یافت.';
 });
-async function downloadAudio(){
-  const v=selection,n=A.prefs.voice||0,owner=A.id,key=soundKey(v,n,owner);
-  if(await get('audio',key)){note('این صوت از قبل ذخیره شده است.');return}
-  for(const url of soundURLs(v,n)){
-    try{
-      const response=await fetch(url,{signal:AbortSignal.timeout(8000)});
-      if(!response.ok)continue;
-      const blob=await response.blob();
-      if(!blob.size||!/^audio\//i.test(blob.type))continue;
-      if(A?.id!==owner)return;
-      await put('audio',blob,key);savedAudio.set(key,blob);note(`🎧 صوت ${addr(v)} ذخیره شد.`);return;
-    }catch{if(A?.id!==owner)return}
-  }
-  throw new Error('دریافت صوت موفق نبود.');
-}
-
 async function accountScreen(ticket){
   const rows=await allAccounts();
   if(ticket!==renderVersion)return;
@@ -249,11 +201,9 @@ function profile(){
     <form id="renameAccount" class="card"><h2>✏️ اطلاعات حساب</h2><label>نام حساب<input name="name" maxlength="50" required value="${esc(A.name)}"></label>
     <label>نام کاربری (اختیاری)<input name="username" maxlength="30" value="${esc(A.username||'')}"></label><label>نشان حساب<select name="avatar">${['👤','🌱','🌙','📖','🕊️','💎','🌸'].map(icon=>`<option ${icon===(A.avatar||'👤')?'selected':''}>${icon}</option>`).join('')}</select></label><button class="primary">ذخیره</button></form>
     <section class="card"><h2>⚙️ تنظیمات قرائت</h2>${readingGoal()}<div class="row"><label>🔤 اندازهٔ متن<input id="size" type="range" min="20" max="46" value="${A.prefs.size||29}"></label><label><span><input id="tr" type="checkbox" ${A.prefs.tr?'checked':''}> نمایش ترجمه</span></label></div></section>
-    <details class="panel"><summary>🎧 صوت‌های آفلاین</summary><div id="downloads-list">در حال خواندن…</div></details>
     <section class="card"><h2>💾 داده‌ها</h2><div class="row">${btn('backup','📦 دریافت پشتیبان')}${btn('exit','🔄 تعویض حساب')}${btn('deleteAccount','🗑 حذف حساب')}</div>
     <form id="restoreBackup"><label>بازیابی پشتیبان حساب‌ها<input name="backup" type="file" accept="application/json,.json" required></label><button>بررسی و بازیابی</button></form>
-    <p class="muted">پشتیبان شامل خود فایل‌های صوتی نیست؛ در صورت جابه‌جایی باید دوباره دانلود شوند.</p></section>`;
-  showDownloads().catch(err);
+    </section>`;
 }
 async function backup(){
   const accounts=await allAccounts();
@@ -327,9 +277,9 @@ function reader(s,v){
     <section class="card"><h2 id="selected"></h2><div class="row">
       ${btn('prev','آیهٔ قبل')}${btn('next','آیهٔ بعد')}${btn('play','پخش آیه')}
       ${btn('continuous','پخش پیوستهٔ سوره')}${btn('pause','مکث / ادامه')}
-      ${btn('stop','توقف پخش')}${btn('download','ذخیرهٔ صوت')}
+      ${btn('stop','توقف پخش')}
       ${btn('mark','🔖 نشانک')}</div>
-      <small id="soundStatus" role="status"></small><small class="muted">منبع صوت: Quran Foundation؛ منبع پشتیبان عفاسی: Islamic Network</small></section>
+      <small id="soundStatus" role="status"></small><small class="muted">صوت از <a href="https://quran.foundation/" target="_blank" rel="noopener noreferrer">Quran Foundation</a> · قاری: <span id="voice-credit">${esc(voices[p.voice||0])}</span></small></section>
     <section id="verses" aria-label="آیات صفحه">${ints(first,last).map(id=>{
       const a=verses[id];
       return `${id===first||a.v===1?`<h2>سورهٔ ${names[a.s-1]}</h2>`:''}<button type="button" data-id="${a.id}" class="card verse"
@@ -658,6 +608,7 @@ check(b,'بخش در دسترس نیست.');
   }
   main.innerHTML=`<a href="#${base}">↩️ مسیر درس</a><h1>🧠 حفظ صفحهٔ ${fa(b.page)}</h1>
     <p>${completed?'✅ تکمیل‌شده؛ ابزارهای تمرین همچنان فعال‌اند.':'با لمس کلمه، آن را پنهان یا آشکار کن.'}</p>
+    <p class="muted">صوت از <a href="https://quran.foundation/" target="_blank" rel="noopener noreferrer">Quran Foundation</a> · قاری: ${esc(voices[A.prefs.voice||0])}</p>
     <div class="row study-toolbar">${btn('studyPrev','آیهٔ قبل')}${btn('studyNext','آیهٔ بعد')}${btn('studyPlay','🔊 پخش آیه',`data-verse="${v}"`)}${btn('stop','⏹ توقف')}${btn('revealWords','👁 نمایش کلمات')}</div>
     <form id="practice" class="card"><div class="study-page">${b.ids.map((id,index)=>`<section class="study-verse" data-study-index="${index}" tabindex="-1">
     <small>${addr(id)}</small><p class="arabic words" lang="ar">${verses[id].ar.split(/\s+/).map(word=>`<button type="button" class="word" aria-pressed="false" data-act="hideWord">${esc(word)}</button>`).join(' ')}</p><p class="translation">${esc(verses[id].tr)}</p></section>`).join('')}</div>
@@ -740,7 +691,6 @@ async function draw(){
 }
 async function enter(id){
   A=await get('accounts',id);check(A,'حساب پیدا نشد.');
-  primeAudio(id);
   sessionStorage.setItem(currentKey,id);
   const [route]=path();
   if(!['read','learn','plans'].includes(route))history.replaceState(null,'','#home');
@@ -780,6 +730,7 @@ if(id==='palette'){try{await change(a=>{a.prefs.palette=el.value});theme()}catch
   try{
     await change(a=>{a.prefs[id]=value});
     theme();
+    if(id==='voice'&&$('#voice-credit'))$('#voice-credit').textContent=voices[value];
     if(id==='rate')audio.playbackRate=value;
     if(id==='voice'&&wasPlaying&&selection)await play(selection);
   }catch(ex){err(ex)}
@@ -883,11 +834,6 @@ document.addEventListener('click',async e=>{
           word.classList.remove('masked');word.setAttribute('aria-pressed','false');
         });break;
       case 'stop':stop();break;
-      case 'download':await downloadAudio();break;
-      case 'removeSound':{
-        const key=soundKey(Number(b.dataset.verse),Number(b.dataset.voice));
-        await tx('audio','readwrite',store=>store.delete(key));savedAudio.delete(key);await showDownloads();break;
-      }
       case 'mark':
         await change(a=>{
           if(a.marks.includes(id))a.marks=a.marks.filter(n=>n!==id);
@@ -934,9 +880,9 @@ function routeError(e){
 }
 async function boot(){
   await loadCorpus();await connection();
+  await tx('audio','readwrite',store=>store.clear());
   const id=sessionStorage.getItem(currentKey);
   A=id?await get('accounts',id):null;
-  if(A)primeAudio(A.id);
   window.addEventListener('hashchange',()=>draw().catch(routeError));
   await draw();
   if('serviceWorker' in navigator){
