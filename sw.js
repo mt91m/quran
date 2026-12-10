@@ -1,6 +1,6 @@
 const ROOT=self.registration.scope;
 const PREFIX=`hamrah-reader:${ROOT}:`;
-const CACHE=`${PREFIX}v3.0.1`;
+const CACHE=`${PREFIX}v3.0.3`;
 const absolute=name=>new URL(name,ROOT).href;
 const icon=size=>'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="'+size+'" height="'+size+'" viewBox="0 0 192 192"><rect width="192" height="192" rx="42" fill="#154b45"/><path d="M96 57C76 41 55 41 36 49v86c20-7 41-6 60 10 19-16 40-17 60-10V49c-19-8-40-8-60 8zm0 0v88" fill="none" stroke="#fff4d2" stroke-width="8" stroke-linejoin="round"/><path d="M114 78h24m-24 24h24M54 78h24m-24 24h24" stroke="#83c8ac" stroke-width="5" stroke-linecap="round"/></svg>');
 
