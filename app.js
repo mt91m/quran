@@ -231,7 +231,7 @@ async function restore(file){
     check(!a.reviews||object(a.reviews)&&Object.entries(a.reviews).every(([key,item])=>/^\d+$/.test(key)&&(+key<121||lessonInfo(+key))&&object(item)&&Number.isInteger(item.due)&&Number.isInteger(item.interval)&&item.interval>=1&&Array.isArray(item.wrong)&&item.wrong.every(verse)),'دادهٔ مرور در پشتیبان معتبر نیست.');
     for(const key of Object.keys(a.missions).filter(key=>/^(daily|weekly|special):v2:/.test(key))){
       const items=a.missions[key];
-      check(Array.isArray(items)&&items.every(mission=>object(mission)&&typeof mission.label==='string'&&/^(read|learn(?:\/(?:exam|\d+(?:\/due)?))?|plans(?:\/[a-zA-Z0-9_-]+)?)$/.test(mission.to)&&typeof mission.key==='string'&&Number.isInteger(mission.start)&&Number.isInteger(mission.end)&&Number.isFinite(mission.reward)&&mission.reward>=0&&Number.isInteger(mission.n)&&mission.n>0),'دادهٔ مأموریت در پشتیبان معتبر نیست.');
+      check(Array.isArray(items)&&items.every(mission=>object(mission)&&typeof mission.label==='string'&&/^(read(?:\/\d+\/\d+)?|learn(?:\/(?:exam|contest|\d+(?:\/(?:due|[hrq]\d+))?))?|plans(?:\/[a-zA-Z0-9_-]+)?)$/.test(mission.to)&&typeof mission.key==='string'&&Number.isInteger(mission.start)&&Number.isInteger(mission.end)&&Number.isFinite(mission.reward)&&mission.reward>=0&&Number.isInteger(mission.n)&&mission.n>0),'دادهٔ مأموریت در پشتیبان معتبر نیست.');
     }
     if(!verse(a.last))a.last=1;
     ids.add(a.id);
@@ -240,6 +240,76 @@ async function restore(file){
   if(!confirm(`حساب‌ها: ${backup.accounts.slice(0,8).map(account=>account.name).join('، ')} (${fa(backup.accounts.length)} حساب). حساب‌های هم‌شناسه جایگزین می‌شوند. ادامه می‌دهید؟`))return;
   await tx('accounts','readwrite',store=>backup.accounts.forEach(a=>store.put(a)));
   A=await get('accounts',A.id);await draw();note('پشتیبان بازیابی شد.');
+}
+function pageLines(page,allowed){
+  const [first,last]=pageRange(page),chunks=[];
+  for(const id of ints(first,last)){
+    const verse=verses[id],words=verse.ar.split(/\s+/).map((word,index,list)=>({id,word,last:index===list.length-1}));
+    if(verse.v===1){
+      chunks.push({items:[{id}],fixed:true,type:'heading'});
+      if(verse.s===1)chunks.push({items:words.splice(0),fixed:true,type:'basmala'});
+      else if(verse.s!==9&&words.length>=4)chunks.push({items:words.splice(0,4),fixed:true,type:'basmala'});
+      if(words.length)chunks.push({items:words});
+    }else if(chunks.length&&!chunks.at(-1).fixed&&verses[chunks.at(-1).items[0].id].s===verse.s)chunks.at(-1).items.push(...words);
+    else chunks.push({items:words});
+  }
+  const lineCount=page===1?7:page===2?8:15;
+  const flexible=chunks.filter(chunk=>!chunk.fixed),available=Math.max(flexible.length,lineCount-chunks.length+flexible.length);
+  const weight=chunk=>chunk.items.reduce((sum,item)=>sum+item.word.length+1,0),total=flexible.reduce((sum,chunk)=>sum+weight(chunk),0);
+  for(const chunk of flexible){chunk.target=total?available*weight(chunk)/total:1;chunk.count=1}
+  let remaining=available-flexible.length;
+  while(remaining>0){
+    const candidates=flexible.filter(chunk=>chunk.count<chunk.items.length).sort((a,b)=>(b.target-b.count)-(a.target-a.count));
+    if(!candidates.length)break;
+    candidates[0].count++;remaining--;
+  }
+  const lines=[];
+  for(const chunk of chunks){
+    const count=chunk.fixed?1:chunk.count,weightTotal=chunk.fixed?0:weight(chunk);let line=0,used=0;
+    const parts=Array.from({length:count},()=>[]);
+    for(const [index,item] of chunk.items.entries()){
+      if(line<count-1&&parts[line].length&&(used>=(line+1)*weightTotal/count||chunk.items.length-index===count-line-1))line++;
+      parts[line].push(item);used+=(item.word?.length||0)+1;
+    }
+    for(const items of parts)lines.push({number:lines.length+1,type:chunk.type,items:allowed?items.filter(item=>allowed.has(item.id)):items});
+  }
+  return lines.filter(line=>line.items.length);
+}
+function studyRoute(id){
+  const lesson=curriculum.find(item=>item.start<=id&&item.end>=id);
+  check(lesson,'درسی برای این آیه پیدا نشد.');
+  const section=pageLesson(lesson.group).find(part=>part.key.startsWith('h')&&part.ids.includes(id));
+  check(section,'بخش حفظ برای این آیه پیدا نشد.');
+  return `learn/${lesson.group}/${section.key}/${id}`;
+}
+function pageFinder(mode,page){
+  return `<form id="findPage" class="page-finder" data-mode="${mode}"><label>شمارهٔ صفحه <input name="page" inputmode="numeric" value="${page}" required aria-label="شمارهٔ صفحه از ۱ تا ۶۰۴"></label><button>برو</button></form>`;
+}
+function studyFinder(page){
+  return `<details class="study-finder"><summary>🔎 رفتن به سوره، آیه یا صفحه</summary><div class="finder-content">${pageFinder('learn',page)}
+    <form id="findLesson"><label>نشانی آیه<input name="address" required placeholder="مثلاً مرسلات ۵"></label><button>رفتن به آیه</button></form>
+    <label>جست‌وجوی سوره<input id="filter" type="search" placeholder="نام یا شمارهٔ سوره"></label>
+    <div class="surah-picker grid">${names.map((name,index)=>`<a class="card" data-sura="${index+1}" href="#${studyRoute(offsets[index]+1)}">${fa(index+1)}. ${name}</a>`).join('')}</div></div></details>`;
+}
+function linesView(page,ids,study=false){
+  const positions=new Map(ids.map((id,index)=>[id,index]));
+  return pageLines(page).map(line=>{
+    const marker=(page<=2?{2:'حدود یک‌چهارم',4:'حدود نیمه',6:'حدود سه‌چهارم'}:{4:'حدود یک‌چهارم',8:'حدود نیمه',12:'حدود سه‌چهارم'})[line.number];
+    if(line.type==='heading')return `<div class="mushaf-line surah-start" data-surah-start="${line.items[0].id}" tabindex="-1"><div class="mushaf-line-number">${fa(line.number)}</div><div class="mushaf-line-content">${marker?`<small class="page-marker">${marker} صفحه</small>`:''}<div class="surah-heading">سورهٔ ${esc(names[verses[line.items[0].id].s-1])}</div></div></div>`;
+    const groups=[];
+    for(const item of line.items){
+      let group=groups.at(-1);
+      if(!group||group.id!==item.id){group={id:item.id,words:[],end:false};groups.push(group)}
+      group.words.push(item.word);group.end=item.last;
+    }
+    return `<div class="mushaf-line"><div class="mushaf-line-number" aria-label="سطر تقریبی ${fa(line.number)}">${fa(line.number)}</div><div class="mushaf-line-content">${marker?`<small class="page-marker">${marker} صفحه</small>`:''}<div class="mushaf-arabic ${line.type==='basmala'?'mushaf-basmala':''}" lang="ar">${groups.map(group=>{
+      const inLesson=positions.has(group.id);
+      const content=study&&inLesson?group.words.map(word=>`<button type="button" class="word" aria-pressed="false" data-act="hideWord">${esc(word)}</button>`).join(' '):esc(group.words.join(' '));
+      const label=group.end?` <small class="verse-number">﴿${fa(verses[group.id].v)}﴾</small>`:'';
+      if(study)return inLesson?`<span class="study-verse" data-study-index="${positions.get(group.id)}" tabindex="-1">${content}${label}</span>`:`<span class="verse-context">${content}${label}</span>`;
+      return group.words.map((word,index)=>`<button type="button" class="verse verse-fragment" data-id="${group.id}" aria-pressed="false" aria-label="${esc(word)}، ${addr(group.id)}">${esc(word)}${index===group.words.length-1?label:''}</button>`).join(' ');
+    }).join(' ')}</div><div class="translation line-translation">${groups.map(group=>`<span><b>${addr(group.id)}:</b> ${esc(verses[group.id].tr)}</span>`).join(' ')}</div></div></div>`;
+  }).join('');
 }
 function library(){
   main.innerHTML=`<div class="page-heading"><span>📖 مصحف همراه تو</span><h1>قرائت قرآن</h1><p>سوره‌ای انتخاب کن یا در متن قرآن و ترجمه جست‌وجو کن.</p>${readingGoal(true)}</div>
@@ -257,15 +327,15 @@ function reader(s,v){
   const selectedVerse=verses[selection],page=selectedVerse.page;
   const [first,last]=pageRange(page);
   const p=A.prefs;
-  main.innerHTML=`<details class="panel reader-search"><summary>فهرست سوره‌ها و جست‌وجو در قرآن</summary>
+  main.innerHTML=`<div class="reader-unified"><details class="panel reader-search"><summary>فهرست سوره‌ها و جست‌وجو در قرآن</summary>
     <label>جست‌وجوی نام یا شمارهٔ سوره<input type="search" id="filter" placeholder="مثلاً بقره یا ۲"></label>
     <label>جست‌وجوی کلمه در قرآن و ترجمه<input type="search" id="text-search" placeholder="کلمه یا عبارت را بنویسید"></label><div id="search-results" aria-live="polite"></div>
     <form id="findVerse"><label>نشانی آیه<input name="address" required placeholder="۲:۲۵۵"></label><button>رفتن به آیه</button></form>
     <div class="surah-picker grid">${names.map((name,index)=>`<a class="card" data-sura="${index+1}" href="#read/${index+1}/1">${fa(index+1)}. ${name} <small>${fa(counts[index])} آیه</small></a>`).join('')}</div></details>
     <div class="page-heading"><span>📖 مصحف</span><h1 id="reader-heading"></h1>${readingGoal(true)}</div>
     <p id="reader-location"></p>
-    <div class="row">${page>1?link(`read/${verses[first-1].s}/${verses[first-1].v}`,'صفحهٔ قبل'):''}
-    ${page<604?link(`read/${verses[last+1].s}/${verses[last+1].v}`,'صفحهٔ بعد'):''}</div>
+    <div class="row page-navigation">${page>1?link(`read/${verses[first-1].s}/${verses[first-1].v}`,'صفحهٔ قبل'):''}
+    ${pageFinder('read',page)}${page<604?link(`read/${verses[last+1].s}/${verses[last+1].v}`,'صفحهٔ بعد'):''}</div>
     <section class="card"><h2>تنظیمات همین سوره</h2><div class="row">
       <label>قاری<select id="voice">${voices.map((n,i)=>
         `<option value="${i}" ${i===p.voice?'selected':''}>${n}</option>`).join('')}</select></label>
@@ -280,14 +350,9 @@ function reader(s,v){
       ${btn('stop','توقف پخش')}
       ${btn('mark','🔖 نشانک')}</div>
       <small id="soundStatus" role="status"></small><small class="muted">صوت از <a href="https://quran.foundation/" target="_blank" rel="noopener noreferrer">Quran Foundation</a> · قاری: <span id="voice-credit">${esc(voices[p.voice||0])}</span></small></section>
-    <section id="verses" aria-label="آیات صفحه">${ints(first,last).map(id=>{
-      const a=verses[id];
-      return `${id===first||a.v===1?`<h2>سورهٔ ${names[a.s-1]}</h2>`:''}<button type="button" data-id="${a.id}" class="card verse"
-        aria-pressed="false"><small>آیهٔ ${fa(a.v)}</small>
-        <span class="arabic" lang="ar">${esc(a.ar)}</span>
-        <span class="translation">${esc(a.tr)}</span></button>`;
-    }).join('')}</section><section class="card page-finish"><h2>📘 پایان صفحهٔ ${fa(page)}</h2>${btn('readDone','✅ این صفحه را خواندم',`class="primary" data-page="${page}"`)}</section>`;
+    <section id="verses" class="mushaf-page" aria-label="آیات صفحه"><p class="muted">تقسیم سطرها تقریبی است؛ ترجمهٔ کامل آیه زیر هر سطر مربوط به آن تکرار می‌شود.</p>${linesView(page,ints(first,last))}</section><section class="card page-finish"><h2>📘 پایان صفحهٔ ${fa(page)}</h2>${btn('readDone','✅ این صفحه را خواندم',`class="primary" data-page="${page}"`)}</section></div>`;
   readerState();
+  if(v===1&&selection!==first)requestAnimationFrame(()=>main.querySelector(`[data-surah-start="${selection}"]`)?.scrollIntoView({block:'start'}));
 }
 function readerState(){
   const a=verses[selection];
@@ -295,8 +360,8 @@ function readerState(){
   $('#selected').textContent=addr(a.id);
   $('#reader-heading').textContent=`صفحهٔ ${fa(a.page)} · سورهٔ ${names[a.s-1]}`;
   $('#reader-location').textContent=`جزء ${fa(a.juz)} · حزب ${fa(a.hizb)}`;
-  $('#verses [aria-pressed="true"]')?.setAttribute('aria-pressed','false');
-  $(`#verses [data-id="${a.id}"]`).setAttribute('aria-pressed','true');
+  main.querySelectorAll('#verses [aria-pressed="true"]').forEach(item=>item.setAttribute('aria-pressed','false'));
+  main.querySelectorAll(`#verses [data-id="${a.id}"]`).forEach(item=>item.setAttribute('aria-pressed','true'));
   $('[data-act="prev"]').disabled=a.v===1;
   $('[data-act="next"]').disabled=a.v===counts[a.s-1];
   $('[data-act="mark"]').textContent=A.marks.includes(a.id)?'برداشتن نشانک':'نشان‌گذاری';
@@ -419,6 +484,7 @@ function learn(){
     <div class="row"><a class="quick-action" href="#learn/exam">🎯 آزمون حفظ</a>
     <a class="quick-action" href="#learn/contest">مسابقهٔ آفلاین</a>
     <a class="quick-action" href="#learn/ranking">رتبه‌بندی محلی</a></div></div>
+    ${studyFinder(verses[A.last]?.page||1)}
     ${ints(1,30).map(juz=>`<details class="panel" ${juz===1?'open':''}><summary>جزء ${fa(juz)}</summary><div class="lesson-grid">${curriculum.filter(lesson=>lesson.juz===juz).map(({group,first,last,number})=>{
       const sections=pageLesson(group);
       const complete=sections.filter(section=>pos(A,group,section.key)>=section.ids.length).length;
@@ -432,8 +498,9 @@ function quizSetup(contest=false){
   main.innerHTML=`<section class="page-heading"><span>${contest?'🏆 رقابت آفلاین':'🎯 سنجش حفظ'}</span><h1>${contest?'مسابقه با ربات':'آزمون حفظ'}</h1><p>قالب و محدوده را انتخاب کن؛ سؤال‌ها از همان محدوده ساخته می‌شوند.</p></section>
   <form id="quizSetup" class="card" data-contest="${Number(contest)}">
   <label>🎨 قالب<select name="format">${Object.entries(quizFormats).map(([id,label])=>`<option value="${id}">${label}</option>`).join('')}</select></label>
-  <label>📚 محدوده<select name="scope" id="quiz-scope"><option value="all">کل قرآن</option><option value="lesson">درس</option><option value="section">بخش حفظ (صفحه)</option><option value="juz">جزء</option></select></label>
+  <label>📚 محدوده<select name="scope" id="quiz-scope"><option value="all">کل قرآن</option><option value="range">از آیه تا آیه</option><option value="lesson">درس</option><option value="section">بخش حفظ (صفحه)</option><option value="juz">جزء</option></select></label>
   <label id="scope-field" hidden><span id="scope-label"></span><input name="scopeNumber" type="number" min="1" value="1" required></label>
+  <div id="quiz-range" hidden><label>از آیه<input name="rangeStart" placeholder="مثلاً انبیا ۵"></label><label>تا آیه<input name="rangeEnd" placeholder="مثلاً انبیا ۲۰"></label></div>
   <label>🔢 تعداد سؤال<select name="count">${[5,10,15,20,30].map(n=>`<option value="${n}">${fa(n)}</option>`).join('')}</select></label><button class="primary">🚀 شروع ${contest?'مسابقه':'آزمون'}</button></form>
   ${contest?'<div class="row"><button disabled>👥 بازی با دوست</button><button disabled>🌐 حریف تصادفی</button><small>هر دو طرف به سؤال‌های مشترک پاسخ می‌دهند؛ حریف آفلاین شبیه‌سازی شده است.</small></div>':''}
   <details class="panel"><summary>📊 تاریخچه</summary>${(A.quizAttempts||[]).filter(item=>!item.lesson&&item.contest===contest).slice(-20).reverse().map(item=>`<p>${dateLabel(item.day)} · ${fa(item.correct)} از ${fa(item.total)} · خطاها: ${(item.wrong||[]).filter(id=>verses[id]).map(id=>esc(addr(id))).join('، ')||'ندارد'}</p>`).join('')||'<p>هنوز نتیجه‌ای ثبت نشده است.</p>'}</details>`;
@@ -548,6 +615,7 @@ function completeSection(account,group,key){
   ((account.pageLessons??={})[group]??={})[key]=section.ids.length;
   const value=key.startsWith('q')?10:5;
   let reward=award(account,`page-section:${group}:${key}`,'section',value)?value:0;
+  if(reward){account.events[`page-section:${group}:${key}`].group=group;account.events[`page-section:${group}:${key}`].sectionKey=key}
   if(sections.every(item=>pos(account,group,item.key)>=item.ids.length)){
     if(award(account,`lesson:${group}`,'lesson',25))reward+=25;
     (account.reviews??={})[group]??={due:today()+quizPolicy.firstReview,interval:quizPolicy.firstReview,wrong:[]};
@@ -601,40 +669,49 @@ function lessonView(l,k){
       }).join('')}</div>`;return;
   }
 check(b,'بخش در دسترس نیست.');
-  const completed=done(b),n=completed?0:(A.studyCursor?.[groupKey(l,k)]||0),v=b.ids[n]||b.ids[0];
+  const target=Number(path()[3]),requested=b.ids.indexOf(target);
+  const startOfSurah=requested>=0&&verses[target].v===1;
+  const completed=done(b),n=startOfSurah?0:requested>=0?requested:completed?0:(A.studyCursor?.[groupKey(l,k)]||0),v=b.ids[n]||b.ids[0];
   if(k[0]==='r'){startLessonQuiz(l,k);return}
   if(k[0]!=='h'){
     main.innerHTML=`<section class="page-heading"><a href="#${base}">↩️ مسیر درس</a><h1>${k[0]==='r'?'🔁':'🎯'} ${b.name}</h1><p>${fa(b.ids.length)} آیه · ${completed?'✅ تکمیل‌شده؛ تمرین بدون امتیاز دوباره':'پاسخ‌های نادرست در پایان دوباره پرسیده می‌شوند.'}</p></section>${btn('startLessonQuiz','🚀 شروع تمرین',`class="primary" data-group="${l}" data-key="${k}"`)}`;return;
   }
-  main.innerHTML=`<a href="#${base}">↩️ مسیر درس</a><h1>🧠 حفظ صفحهٔ ${fa(b.page)}</h1>
+  main.innerHTML=`<div class="study-unified"><a href="#${base}">↩️ مسیر درس</a><h1>🧠 حفظ صفحهٔ ${fa(b.page)}</h1>
+    ${studyFinder(b.page)}<div class="row page-navigation">${b.page>1?link(studyRoute(pageRange(b.page-1)[0]),'صفحهٔ قبل'):''}${b.page<604?link(studyRoute(pageRange(b.page+1)[0]),'صفحهٔ بعد'):''}</div>
     <p>${completed?'✅ تکمیل‌شده؛ ابزارهای تمرین همچنان فعال‌اند.':'با لمس کلمه، آن را پنهان یا آشکار کن.'}</p>
     <p class="muted">صوت از <a href="https://quran.foundation/" target="_blank" rel="noopener noreferrer">Quran Foundation</a> · قاری: ${esc(voices[A.prefs.voice||0])}</p>
-    <div class="row study-toolbar">${btn('studyPrev','آیهٔ قبل')}${btn('studyNext','آیهٔ بعد')}${btn('studyPlay','🔊 پخش آیه',`data-verse="${v}"`)}${btn('stop','⏹ توقف')}${btn('revealWords','👁 نمایش کلمات')}</div>
-    <form id="practice" class="card"><div class="study-page">${b.ids.map((id,index)=>`<section class="study-verse" data-study-index="${index}" tabindex="-1">
-    <small>${addr(id)}</small><p class="arabic words" lang="ar">${verses[id].ar.split(/\s+/).map(word=>`<button type="button" class="word" aria-pressed="false" data-act="hideWord">${esc(word)}</button>`).join(' ')}</p><p class="translation">${esc(verses[id].tr)}</p></section>`).join('')}</div>
-    <button class="primary">${completed?'✅ ثبت تمرین دوباره':'✅ تکمیل حفظ این صفحه'}</button></form>`;
-  focusStudy(b.ids[n]?n:0,false);
+    <div class="row study-toolbar">${btn('studyPrev','آیهٔ قبل')}${btn('studyNext','آیهٔ بعد')}${btn('studyPlay','🔊 پخش آیه',`data-verse="${v}"`)}${btn('stop','⏹ توقف')}${btn('revealWords','👁 نمایش کلمات')}<label><span><input type="checkbox" id="tr" ${A.prefs.tr?'checked':''}> نمایش ترجمه</span></label></div>
+    <form id="practice" class="card"><p class="muted">سطرها تقریبی‌اند؛ ترجمهٔ کامل آیه زیر هر سطر مربوط به آن تکرار می‌شود.</p><div class="study-page mushaf-page">${linesView(b.page,b.ids,true)}</div>
+    <button class="primary">${completed?'✅ ثبت تمرین دوباره':'✅ تکمیل حفظ این صفحه'}</button></form></div>`;
+  focusStudy(b.ids[n]?n:0,requested>=0&&!startOfSurah);
+  if(startOfSurah)main.querySelector('.study-page').scrollIntoView({block:'start'});
 }
 const groupKey=(group,key)=>group+':'+key;
 function focusStudy(index,scroll=true){
   const items=[...main.querySelectorAll('[data-study-index]')],form=$('#practice');
-  if(!items.length||index<0||index>=items.length)return;
-  items.forEach(item=>item.classList.remove('active'));
-  const item=items[index];item.classList.add('active');
-  form.dataset.cursor=String(index);
   const [,raw,key]=path(),section=pageLesson(+raw).find(part=>part.key===key);
+  if(!items.length||index<0||index>=section.ids.length)return;
+  items.forEach(item=>item.classList.remove('active'));
+  const selected=items.filter(item=>Number(item.dataset.studyIndex)===index),item=selected[0];
+  if(!item)return;
+  selected.forEach(part=>part.classList.add('active'));
+  form.dataset.cursor=String(index);
   $('[data-act="studyPlay"]').dataset.verse=String(section.ids[index]);
   $('[data-act="studyPrev"]').disabled=index===0;
-  $('[data-act="studyNext"]').disabled=index===items.length-1;
+  $('[data-act="studyNext"]').disabled=index===section.ids.length-1;
   if(scroll){
     change(account=>{(account.studyCursor??={})[groupKey(Number(raw),key)]=index}).catch(err);
-    item.scrollIntoView({behavior:'smooth',block:'center'});item.focus({preventScroll:true});
+    const heading=main.querySelector(`[data-surah-start="${section.ids[index]}"]`),target=heading||item;
+    target.scrollIntoView({behavior:'smooth',block:heading?'start':'center'});target.focus({preventScroll:true});
   }
 }
 async function practice(form){
   const [,raw,key]=path(),group=Number(raw);
   await change(account=>{
-    if(!completeSection(account,group,key))award(account,`practice-again:${today()}:${group}:${key}`,'practiceAgain',0);
+    if(!completeSection(account,group,key)){
+      const eventKey=`practice-again:${today()}:${group}:${key}`;
+      if(award(account,eventKey,'practiceAgain',0)){account.events[eventKey].group=group;account.events[eventKey].sectionKey=key}
+    }
   });
   if(form.isConnected){form.querySelector('button.primary').textContent='✅ تمرین ثبت شد';note('تمرین این صفحه ثبت شد.')}
 }
@@ -721,7 +798,7 @@ document.addEventListener('dragover',e=>{if(e.target.classList.contains('drop-an
 document.addEventListener('drop',e=>{if(e.target.classList.contains('drop-answer')){e.preventDefault();e.target.value=e.dataTransfer.getData('text/plain')}});
 document.addEventListener('change',async e=>{
   const el=e.target,id=el.id;
-  if(id==='quiz-scope'){const limit={juz:30,lesson:curriculum.length,section:604}[el.value];$('#scope-field').hidden=!limit;$('#scope-label').textContent=el.value==='juz'?'شمارهٔ جزء':el.value==='lesson'?'شمارهٔ درس':'شمارهٔ صفحه';el.form.elements.scopeNumber.max=limit||604;el.form.elements.scopeNumber.value=1;return;}
+  if(id==='quiz-scope'){const limit={juz:30,lesson:curriculum.length,section:604}[el.value];$('#scope-field').hidden=!limit;$('#quiz-range').hidden=el.value!=='range';$('#scope-label').textContent=el.value==='juz'?'شمارهٔ جزء':el.value==='lesson'?'شمارهٔ درس':'شمارهٔ صفحه';el.form.elements.scopeNumber.max=limit||604;el.form.elements.scopeNumber.value=1;return;}
 
   if(id==='rank-period'||id==='rank-category'){if(id==='rank-period')rankPeriod=el.value;else rankCategory=el.value;await draw();return;}
 if(id==='palette'){try{await change(a=>{a.prefs.palette=el.value});theme()}catch(ex){err(ex)}return;}
@@ -747,7 +824,11 @@ document.addEventListener('submit',async e=>{
 }else if(f.id==='quizSetup'){
       const scope=f.elements.scope.value,number=Number(f.elements.scopeNumber.value),limit={juz:30,lesson:curriculum.length,section:604}[scope];
       if(limit)check(Number.isInteger(number)&&number>=1&&number<=limit,`شماره باید بین ۱ تا ${fa(limit)} باشد.`);
-      const ids=scope==='section'?ints(...pageRange(number)):scope==='lesson'?ints(curriculum[number-1].start,curriculum[number-1].end):scope==='juz'?ints(...juzRange(number)):ints(1,verses.length-1);
+      let ids=scope==='section'?ints(...pageRange(number)):scope==='lesson'?ints(curriculum[number-1].start,curriculum[number-1].end):scope==='juz'?ints(...juzRange(number)):ints(1,verses.length-1);
+      if(scope==='range'){
+        const [start]=parseRange(f.elements.rangeStart.value),[end]=parseRange(f.elements.rangeEnd.value);
+        check(start<=end,'آیهٔ پایان باید پس از آغاز باشد.');ids=ints(start,end);
+      }
       startQuiz(ids,Number(f.elements.count.value),f.elements.format.value,f.dataset.contest==='1');
     }else if(f.id==='quizStep'){
       await quizStep(f,e.submitter?.name==='skip');
@@ -761,6 +842,13 @@ document.addEventListener('submit',async e=>{
       const goal=Number(f.elements.goal.value);
       check(Number.isInteger(goal)&&goal>=1&&goal<=604,'هدف باید بین ۱ تا ۶۰۴ صفحه باشد.');
       await change(account=>{account.prefs.pageGoal=goal});const summary=$('#reading-progress');if(summary)summary.textContent=readingProgress();note('🎯 هدف روزانه ذخیره شد.');
+    }else if(f.id==='findLesson'){
+      const [id]=parseRange(f.elements.address.value),route=studyRoute(id);
+      if(location.hash.slice(1)===route)await draw();else go(route);
+    }else if(f.id==='findPage'){
+      const page=Number(norm(f.elements.page.value));check(Number.isInteger(page)&&page>=1&&page<=604,'شمارهٔ صفحه باید بین ۱ تا ۶۰۴ باشد.');
+      const id=pageRange(page)[0],verse=verses[id],route=f.dataset.mode==='learn'?studyRoute(id):`read/${verse.s}/${verse.v}`;
+      if(location.hash.slice(1)===route)await draw();else go(route);
     }else if(f.id==='findVerse'){
       const [id]=parseRange(f.elements.address.value);
       const a=verses[id];go(`read/${a.s}/${a.v}`);
