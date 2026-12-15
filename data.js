@@ -121,7 +121,7 @@ export const addr=id=>{
   return `${names[a.s-1]} ${fa(a.v)}`;
 };
 export const span=(a,b)=>a===b?addr(a):`${addr(a)} تا ${addr(b)}`;
-const key=s=>norm(s).replace(/^سوره\s+/,'').replace(/^ال/,'').replace(/\s/g,'');
+const key=s=>norm(s).replace(/^سوره\s+/,'').replace(/^ال/,'').replace(/[\sء]/g,'');
 function address(s, fallback) {
   if(fallback && /^\d+$/.test(s)) s=`${fallback}:${s}`;
   const m=s.match(/^(.+?)\s*(?:[:،,]|\s)\s*(\d+)$/u);
@@ -250,13 +250,19 @@ export function award(a,key,type,x,d=today()){
 
 export function missionsFor(account,period='daily',day=today()){
   const weekly=period==='weekly',start=weekly?weekOf(day):day,end=start+(weekly?7:1),key=`${period}:v2:${start}`;
-  if(account.missions[key])return account.missions[key];
+  if(account.missions[key]&&(period!=='special'||account.missions[key].length>=3))return account.missions[key];
   const pages=Math.min(account.prefs.pageGoal||1,weekly?5:3);
   if(period==='special'){
-    const attempts=(account.quizAttempts||[]).filter(item=>!item.contest&&!item.lesson&&item.day>=day-7&&item.day<=day&&item.wrong?.length);
-    if(!attempts.length)return [];
-    const item={id:'quiz-comeback',type:'examReward',n:1,label:'💎 چالش بازگشت: قبولی در آزمون حفظ',to:'learn/exam',reward:15,start,end,key:`mission:${key}:quiz-comeback`};
-    return account.missions[key]=[item];
+    const last=verses[account.last]||verses[1],page=last.page,lesson=curriculum.find(item=>item.start<=last.id&&item.end>=last.id)||curriculum[0];
+    const choices=[
+      {id:'page',type:'readPage',page,label:`💎 صفحهٔ ${fa(page)} مصحف را بخوان`,to:`read/${verses[pageRange(page)[0]].s}/${verses[pageRange(page)[0]].v}`},
+      {id:'lesson',type:'section',group:lesson.group,sectionKey:pageLesson(lesson.group).find(part=>part.key.startsWith('h')&&part.ids.includes(last.id)).key,label:`💎 بخش حفظ صفحهٔ ${fa(page)} را تمرین کن`,to:`learn/${lesson.group}/${pageLesson(lesson.group).find(part=>part.key.startsWith('h')&&part.ids.includes(last.id)).key}`},
+      {id:'exam',type:'exam',label:'💎 یک آزمون حفظ را به پایان برسان',to:'learn/exam'},
+      {id:'contest',type:'contest',label:'💎 در یک مسابقهٔ حفظ شرکت کن',to:'learn/contest'}
+    ];
+    const existing=account.missions[key]||[],ordered=mix(choices,random(`${account.id}:special:${day}`));
+    const selected=[...existing,...ordered.filter(choice=>!existing.some(item=>item.id===choice.id))].slice(0,3);
+    return account.missions[key]=selected.map(item=>({...item,n:1,reward:15,start,end,key:`mission:${key}:${item.id}`}));
   }
   const recent=Object.values(account.events).filter(event=>event.type==='readPage'&&event.d>=day-7&&event.d<day).length;
   const result=[{id:'read',type:'readPage',n:weekly?Math.max(2,Math.min(25,recent||pages*3)):pages,label:'📖 قرائت صفحه‌های مصحف',to:'read',reward:weekly?15:5}];
@@ -270,7 +276,7 @@ export function missionsFor(account,period='daily',day=today()){
   return account.missions[key]=result.map(item=>({...item,start,end,key:`mission:${key}:${item.id}`}));
 }
 export const dailyMissions=account=>missionsFor(account);
-export const progress=(account,mission)=>Object.values(account.events).filter(event=>event.type===mission.type&&event.d>=mission.start&&event.d<mission.end&&(!mission.planId||event.planId===mission.planId)&&(mission.group===undefined||event.group===mission.group)).length;
+export const progress=(account,mission)=>Object.entries(account.events).filter(([key,event])=>(event.type===mission.type||(mission.type==='section'&&event.type==='practiceAgain'))&&event.d>=mission.start&&event.d<mission.end&&(!mission.planId||event.planId===mission.planId)&&(mission.group===undefined||event.group===mission.group)&&(mission.page===undefined||key===`read-page:${event.d}:${mission.page}`)&&(!mission.sectionKey||event.sectionKey===mission.sectionKey)).length;
 export const missionAvailable=(account,mission)=>!mission.planId||account.plans.some(plan=>plan.id===mission.planId);
 
 export const quizFormats={choice:'🔢 چهارگزینه‌ای',boolean:'⚖️ صحیح یا غلط',drag:'🧩 جای خالی با کشیدن کلمه',word:'✍️ نوشتن کلمه',verse:'📝 نوشتن آیه'};
