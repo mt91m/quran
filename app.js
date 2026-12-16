@@ -5,7 +5,7 @@ import {
 } from './data.js';
 
 const $=s=>document.querySelector(s);
-const main=$('#main'),nav=$('#nav'),audio=$('#audio');
+const main=$('#main'),nav=$('#nav');
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
 })[c]);
@@ -102,63 +102,12 @@ function theme(){
 }
 function updateHeader(){
   const box=$('#who');
-  if(!A){box.innerHTML='';return}
+  if(!A||!A.privacyConsent){box.innerHTML='';return}
   const {xp,current,level}=stats(A);
   box.innerHTML=`<a class="header-stat" href="#account" aria-label="حساب: ${esc(A.name)}"><b>${esc(A.avatar||'👤')} ${esc(A.name)}</b><span>⭐ ${fa(xp)} امتیاز</span> <span>🔥 ${fa(current)} روز</span> <span>🏅 سطح ${fa(level)}</span></a>`;
 }
-function stop(){
-  continuous=false;++playVersion;audio.pause();audio.removeAttribute('src');audio.load();
-  if(objectURL){URL.revokeObjectURL(objectURL);objectURL=''}
-  const status=$('#soundStatus');
-  if(status)status.textContent='پخش متوقف است.';
-}
-const voices=['مشاری العفاسی','عبدالباسط، مجوّد'];
-function soundURLs(verse,voice){
-  const {s,v}=verses[verse],track=`${String(s).padStart(3,'0')}${String(v).padStart(3,'0')}.mp3`;
-  const file=`${voice===1?'AbdulBaset/Mujawwad':'Alafasy'}/mp3/${track}`;
-  return [`https://verses.quran.foundation/${file}`,`https://verses.quran.com/${file}`];
-}
-function startAudio(source,rate,timeout){
-  audio.src=source;
-  audio.playbackRate=rate;
-  let timer;
-  return Promise.race([
-    audio.play(),
-    new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('audio timeout')),timeout)})
-  ]).finally(()=>clearTimeout(timer));
-}
+function stop(){}
 const keysFor=owner=>tx('audio','readonly',(store,set)=>{const request=store.getAllKeys();request.onsuccess=()=>set(request.result.filter(key=>typeof key==='string'&&key.startsWith(owner+':audio:')))});
-async function play(v,keepQueue=false){
-  const queued=keepQueue&&continuous;
-  stop();
-  continuous=queued;
-  const token=playVersion,voice=A.prefs.voice||0,rate=A.prefs.rate||1;
-  const sources=soundURLs(v,voice);
-  const status=$('#soundStatus');
-  if(status)status.textContent=`در حال بارگیری: ${addr(v)}`;
-  for(const source of sources){
-    if(token!==playVersion)return;
-    try{
-      await startAudio(source,rate,5500);
-      if(token===playVersion&&status)status.textContent=`در حال پخش: ${addr(v)}`;
-      return;
-    }catch(error){
-      if(token!==playVersion)return;
-      if(error.name==='NotAllowedError'){
-        stop();note('مرورگر اجازهٔ پخش نداد. دوباره دکمهٔ پخش را بزنید.');return;
-      }
-    }
-  }
-  stop();note('صوت این آیه دریافت نشد. اتصال اینترنت را بررسی کنید.');
-}
-audio.addEventListener('ended',async()=>{
-  if(continuous&&selection&&verses[selection].v<counts[verses[selection].s-1]){
-    try{await selectVerse(selection+1,true)}catch(e){err(e)}
-    return;
-  }
-  continuous=false;
-  if($('#soundStatus'))$('#soundStatus').textContent='پخش آیه پایان یافت.';
-});
 async function accountScreen(ticket){
   const rows=await allAccounts();
   if(ticket!==renderVersion)return;
@@ -168,6 +117,15 @@ async function accountScreen(ticket){
       <input name="name" required maxlength="50" autocomplete="off"></label>
       <button class="primary">ساخت حساب</button></form>
     <p class="muted">حساب و پیشرفت فقط در همین مرورگر ذخیره می‌شوند.</p>`;
+}
+function consentScreen(){
+  nav.hidden=true;$('#main-nav').hidden=true;$('#theme-tools').hidden=true;
+  main.innerHTML=`<section class="card"><h1>🔒 رضایت برای ذخیرهٔ پیشرفت</h1>
+    <p>نشانک‌ها، قرائت، حفظ، آزمون و ختم در این مرورگر ذخیره می‌شوند و ممکن است اطلاعات مربوط به فعالیت مذهبی شما باشند.</p>
+    <p>این داده‌ها برای نمایش پیشرفت و قابلیت‌های برنامه استفاده می‌شوند. برای پس‌گرفتن رضایت می‌توانید حساب و داده‌های محلی آن را حذف کنید؛ فایل‌های پشتیبان را باید جداگانه پاک کنید.</p>
+    <form id="privacyConsent"><label><span><input type="checkbox" name="consent" required> با ذخیره و استفاده از داده‌های فعالیت قرآنی‌ام در این مرورگر برای قابلیت‌های برنامه موافقم.</span></label><button class="primary">ادامه</button></form>
+    <div class="row">${btn('exit','انتخاب حساب دیگر')}${btn('deleteAccount','حذف این حساب و داده‌های آن')}</div>
+    <p>اطلاعات حریم خصوصی در پایین همین صفحه آمده است.</p></section>`;
 }
 function home(){
   const last=verses[A.last]||verses[1];
@@ -337,19 +295,13 @@ function reader(s,v){
     <div class="row page-navigation">${page>1?link(`read/${verses[first-1].s}/${verses[first-1].v}`,'صفحهٔ قبل'):''}
     ${pageFinder('read',page)}${page<604?link(`read/${verses[last+1].s}/${verses[last+1].v}`,'صفحهٔ بعد'):''}</div>
     <section class="card"><h2>تنظیمات همین سوره</h2><div class="row">
-      <label>قاری<select id="voice">${voices.map((n,i)=>
-        `<option value="${i}" ${i===p.voice?'selected':''}>${n}</option>`).join('')}</select></label>
-      <label>سرعت<select id="rate">${[.75,1,1.25,1.5].map(n=>
-        `<option value="${n}" ${n===p.rate?'selected':''}>${fa(n)}</option>`).join('')}</select></label>
       <label>اندازهٔ خط<input type="range" id="size" min="20" max="46" value="${p.size}"></label>
       <label><span><input type="checkbox" id="tr" ${p.tr?'checked':''}> نمایش ترجمه</span></label>
     </div></section>
     <section class="card"><h2 id="selected"></h2><div class="row">
-      ${btn('prev','آیهٔ قبل')}${btn('next','آیهٔ بعد')}${btn('play','پخش آیه')}
-      ${btn('continuous','پخش پیوستهٔ سوره')}${btn('pause','مکث / ادامه')}
-      ${btn('stop','توقف پخش')}
+      ${btn('prev','آیهٔ قبل')}${btn('next','آیهٔ بعد')}
       ${btn('mark','🔖 نشانک')}</div>
-      <small id="soundStatus" role="status"></small><small class="muted">صوت از <a href="https://quran.foundation/" target="_blank" rel="noopener noreferrer">Quran Foundation</a> · قاری: <span id="voice-credit">${esc(voices[p.voice||0])}</span></small></section>
+      <small class="muted">صوت فعلاً در دسترس نیست.</small></section>
     <section id="verses" class="mushaf-page" aria-label="آیات صفحه"><p class="muted">تقسیم سطرها تقریبی است؛ ترجمهٔ کامل آیه زیر هر سطر مربوط به آن تکرار می‌شود.</p>${linesView(page,ints(first,last))}</section><section class="card page-finish"><h2>📘 پایان صفحهٔ ${fa(page)}</h2>${btn('readDone','✅ این صفحه را خواندم',`class="primary" data-page="${page}"`)}</section></div>`;
   readerState();
   if(v===1&&selection!==first)requestAnimationFrame(()=>main.querySelector(`[data-surah-start="${selection}"]`)?.scrollIntoView({block:'start'}));
@@ -679,8 +631,8 @@ check(b,'بخش در دسترس نیست.');
   main.innerHTML=`<div class="study-unified"><a href="#${base}">↩️ مسیر درس</a><h1>🧠 حفظ صفحهٔ ${fa(b.page)}</h1>
     ${studyFinder(b.page)}<div class="row page-navigation">${b.page>1?link(studyRoute(pageRange(b.page-1)[0]),'صفحهٔ قبل'):''}${b.page<604?link(studyRoute(pageRange(b.page+1)[0]),'صفحهٔ بعد'):''}</div>
     <p>${completed?'✅ تکمیل‌شده؛ ابزارهای تمرین همچنان فعال‌اند.':'با لمس کلمه، آن را پنهان یا آشکار کن.'}</p>
-    <p class="muted">صوت از <a href="https://quran.foundation/" target="_blank" rel="noopener noreferrer">Quran Foundation</a> · قاری: ${esc(voices[A.prefs.voice||0])}</p>
-    <div class="row study-toolbar">${btn('studyPrev','آیهٔ قبل')}${btn('studyNext','آیهٔ بعد')}${btn('studyPlay','🔊 پخش آیه',`data-verse="${v}"`)}${btn('stop','⏹ توقف')}${btn('revealWords','👁 نمایش کلمات')}<label><span><input type="checkbox" id="tr" ${A.prefs.tr?'checked':''}> نمایش ترجمه</span></label></div>
+    <p class="muted">صوت فعلاً در دسترس نیست.</p>
+    <div class="row study-toolbar">${btn('studyPrev','آیهٔ قبل')}${btn('studyNext','آیهٔ بعد')}${btn('revealWords','👁 نمایش کلمات')}<label><span><input type="checkbox" id="tr" ${A.prefs.tr?'checked':''}> نمایش ترجمه</span></label></div>
     <form id="practice" class="card"><p class="muted">سطرها تقریبی‌اند؛ ترجمهٔ کامل آیه زیر هر سطر مربوط به آن تکرار می‌شود.</p><div class="study-page mushaf-page">${linesView(b.page,b.ids,true)}</div>
     <button class="primary">${completed?'✅ ثبت تمرین دوباره':'✅ تکمیل حفظ این صفحه'}</button></form></div>`;
   focusStudy(b.ids[n]?n:0,requested>=0&&!startOfSurah);
@@ -744,6 +696,7 @@ async function draw(){
   if(currentMode==='learn')bottom.push(['learn/exam','آزمون','🎯'],['learn/contest','مسابقه','⚔️']);
   nav.innerHTML=A?bottom.map(([key,title,icon])=>`<a href="#${key}" ${[page,a,b].filter(Boolean).join('/')===key?'aria-current="page"':''}><span aria-hidden="true">${icon}</span><small>${title}</small></a>`).join(''):'';
   if(!A){await accountScreen(ticket);return}
+  if(!A.privacyConsent){consentScreen();return}
   switch(page){
     case 'home':if(!A.missions[`daily:v2:${today()}`])await change(account=>missionsFor(account));if(ticket===renderVersion)home();break;
     case 'read':a?reader(Number(a),Number(b||1)):library();break;
@@ -802,14 +755,11 @@ document.addEventListener('change',async e=>{
 
   if(id==='rank-period'||id==='rank-category'){if(id==='rank-period')rankPeriod=el.value;else rankCategory=el.value;await draw();return;}
 if(id==='palette'){try{await change(a=>{a.prefs.palette=el.value});theme()}catch(ex){err(ex)}return;}
-  if(!['voice','rate','size','tr'].includes(id))return;
-  const value=id==='tr'?el.checked:Number(el.value),wasPlaying=!audio.paused;
+  if(!['size','tr'].includes(id))return;
+  const value=id==='tr'?el.checked:Number(el.value);
   try{
     await change(a=>{a.prefs[id]=value});
     theme();
-    if(id==='voice'&&$('#voice-credit'))$('#voice-credit').textContent=voices[value];
-    if(id==='rate')audio.playbackRate=value;
-    if(id==='voice'&&wasPlaying&&selection)await play(selection);
   }catch(ex){err(ex)}
 });
 document.addEventListener('submit',async e=>{
@@ -818,7 +768,10 @@ document.addEventListener('submit',async e=>{
   if(f.dataset.busy==='1')return;
   f.dataset.busy='1';
   try{
-    if(f.id==='createAccount'){
+    if(f.id==='privacyConsent'){
+      check(f.elements.consent.checked,'برای ادامه رضایت خود را مشخص کنید.');
+      await change(account=>{account.privacyConsent={version:1,at:Date.now()}});await draw();
+    }else if(f.id==='createAccount'){
       const name=f.elements.name.value.trim();check(name,'نام حساب را وارد کنید.');
       const a=newAccount(name);await put('accounts',a);await enter(a.id);
 }else if(f.id==='quizSetup'){
@@ -906,12 +859,6 @@ document.addEventListener('click',async e=>{
       case 'theme':await change(a=>{a.prefs.dark=!a.prefs.dark});theme();break;
       case 'prev':await selectVerse(id-1);break;
       case 'next':await selectVerse(id+1);break;
-      case 'play':await play(id);break;
-      case 'continuous':continuous=true;await play(id,true);break;
-      case 'pause':
-        if(audio.src){if(audio.paused)await audio.play();else audio.pause()}
-        break;
-      case 'studyPlay':await play(+b.dataset.verse);break;
       case 'studyPrev':focusStudy(Number($('#practice').dataset.cursor)-1);break;
       case 'studyNext':focusStudy(Number($('#practice').dataset.cursor)+1);break;
       case 'hideWord':
