@@ -106,15 +106,44 @@ function updateHeader(){
   const {xp,current,level}=stats(A);
   box.innerHTML=`<a class="header-stat" href="#account" aria-label="حساب: ${esc(A.name)}"><b>${esc(A.avatar||'👤')} ${esc(A.name)}</b><span>⭐ ${fa(xp)} امتیاز</span> <span>🔥 ${fa(current)} روز</span> <span>🏅 سطح ${fa(level)}</span></a>`;
 }
-function stop(){}
+const voices=['مشاری العفاسی','عبدالباسط، مجوّد'];
+function stop(){
+  playVersion++;
+  const audio=$('#audio');
+  audio.pause();audio.removeAttribute('src');audio.load();
+}
+async function play(id){
+  const verse=verses[id];if(!verse)return;
+  stop();
+  const version=playVersion,audio=$('#audio');
+  const voice=Number(A.prefs.voice)===1?1:0;
+  const file=`${voice?'AbdulBaset/Mujawwad':'Alafasy'}/mp3/${String(verse.s).padStart(3,'0')}${String(verse.v).padStart(3,'0')}.mp3`;
+  const sources=['https://verses.quran.foundation/','https://verses.quran.com/'];
+  let index=0;
+  const start=async()=>{
+    if(version!==playVersion)return;
+    let failed=false;
+    const fallback=()=>{
+      if(failed||version!==playVersion)return;
+      failed=true;
+      if(++index<sources.length)start();
+      else{audio.onerror=null;note('پخش صوت ممکن نشد؛ اتصال اینترنت را بررسی کنید.')}
+    };
+    audio.onerror=fallback;
+    audio.src=sources[index]+file;
+    try{await audio.play()}catch(error){if(version===playVersion&&error.name!=='AbortError')fallback()}
+  };
+  await start();
+}
 const keysFor=owner=>tx('audio','readonly',(store,set)=>{const request=store.getAllKeys();request.onsuccess=()=>set(request.result.filter(key=>typeof key==='string'&&key.startsWith(owner+':audio:')))});
 async function accountScreen(ticket){
   const rows=await allAccounts();
   if(ticket!==renderVersion)return;
   main.innerHTML=`<h1>حساب‌های این دستگاه</h1>
     ${rows.map(a=>btn('enter',esc(a.name),`data-id="${esc(a.id)}" class="card"`)).join('')}
-    <form id="createAccount" class="card"><label>نام حساب جدید
+    <form id="createAccount" class="card"><label>نام مستعار حساب جدید
       <input name="name" required maxlength="50" autocomplete="off"></label>
+      <p class="muted">برای حفظ حریم خصوصی، نام مستعار انتخاب کنید و نام کامل یا اطلاعات تماس ننویسید. کودکان با کمک والد یا سرپرست حساب بسازند.</p>
       <button class="primary">ساخت حساب</button></form>
     <p class="muted">حساب و پیشرفت فقط در همین مرورگر ذخیره می‌شوند.</p>`;
 }
@@ -122,10 +151,10 @@ function consentScreen(){
   nav.hidden=true;$('#main-nav').hidden=true;$('#theme-tools').hidden=true;
   main.innerHTML=`<section class="card"><h1>🔒 رضایت برای ذخیرهٔ پیشرفت</h1>
     <p>نشانک‌ها، قرائت، حفظ، آزمون و ختم در این مرورگر ذخیره می‌شوند و ممکن است اطلاعات مربوط به فعالیت مذهبی شما باشند.</p>
-    <p>این داده‌ها برای نمایش پیشرفت و قابلیت‌های برنامه استفاده می‌شوند. برای پس‌گرفتن رضایت می‌توانید حساب و داده‌های محلی آن را حذف کنید؛ فایل‌های پشتیبان را باید جداگانه پاک کنید.</p>
+    <p>این داده‌ها برای نمایش پیشرفت و قابلیت‌های برنامه استفاده می‌شوند. پخش صوت با انتخاب شما مستقیماً به سرور بنیاد قرآن متصل می‌شود و نشانی اینترنتی دستگاه را در اختیار آن قرار می‌دهد. والد یا سرپرست، پیش از استفادهٔ کودک، این توضیحات را با او بررسی کند. برای پس‌گرفتن رضایت می‌توانید حساب و داده‌های محلی آن را حذف کنید؛ فایل‌های پشتیبان را باید جداگانه پاک کنید.</p>
     <form id="privacyConsent"><label><span><input type="checkbox" name="consent" required> با ذخیره و استفاده از داده‌های فعالیت قرآنی‌ام در این مرورگر برای قابلیت‌های برنامه موافقم.</span></label><button class="primary">ادامه</button></form>
     <div class="row">${btn('exit','انتخاب حساب دیگر')}${btn('deleteAccount','حذف این حساب و داده‌های آن')}</div>
-    <p>اطلاعات حریم خصوصی در پایین همین صفحه آمده است.</p></section>`;
+    <p>متن حریم خصوصی در پایین همین صفحه در دسترس است.</p></section>`;
 }
 function home(){
   const last=verses[A.last]||verses[1];
@@ -301,7 +330,8 @@ function reader(s,v){
     <section class="card"><h2 id="selected"></h2><div class="row">
       ${btn('prev','آیهٔ قبل')}${btn('next','آیهٔ بعد')}
       ${btn('mark','🔖 نشانک')}</div>
-      <small class="muted">صوت فعلاً در دسترس نیست.</small></section>
+      <div class="row"><label>قاری <select id="voice">${voices.map((name,index)=>`<option value="${index}" ${Number(p.voice||0)===index?'selected':''}>${name}</option>`).join('')}</select></label>${btn('play','▶️ پخش آیه')}${btn('stop','⏹ توقف')}</div>
+      <small class="muted">صوت: <a href="https://quran.foundation/" target="_blank" rel="noopener noreferrer">Quran Foundation</a> · قاری: <span id="voice-credit">${esc(voices[Number(p.voice)===1?1:0])}</span></small></section>
     <section id="verses" class="mushaf-page" aria-label="آیات صفحه"><p class="muted">تقسیم سطرها تقریبی است؛ ترجمهٔ کامل آیه زیر هر سطر مربوط به آن تکرار می‌شود.</p>${linesView(page,ints(first,last))}</section><section class="card page-finish"><h2>📘 پایان صفحهٔ ${fa(page)}</h2>${btn('readDone','✅ این صفحه را خواندم',`class="primary" data-page="${page}"`)}</section></div>`;
   readerState();
   if(v===1&&selection!==first)requestAnimationFrame(()=>main.querySelector(`[data-surah-start="${selection}"]`)?.scrollIntoView({block:'start'}));
@@ -328,14 +358,14 @@ async function selectVerse(id,keepQueue=false){
   if(a.page!==verses[selection].page){
     history.replaceState(null,'',`#read/${a.s}/${a.v}`);
     reader(a.s,a.v);
-    await Promise.all([play(id,keepQueue),change(account=>{account.last=id})]);
+    stop();await change(account=>{account.last=id});
     return;
   }
   selection=id;
   history.replaceState(null,'',`#read/${a.s}/${a.v}`);
   readerState();
   // نه تغییر route، نه focus، نه scrollIntoView، نه بازسازی متن سوره.
-  await Promise.all([play(id,keepQueue),change(account=>{account.last=id})]);
+  stop();await change(account=>{account.last=id});
 }
 
 function plans(){
@@ -631,8 +661,8 @@ check(b,'بخش در دسترس نیست.');
   main.innerHTML=`<div class="study-unified"><a href="#${base}">↩️ مسیر درس</a><h1>🧠 حفظ صفحهٔ ${fa(b.page)}</h1>
     ${studyFinder(b.page)}<div class="row page-navigation">${b.page>1?link(studyRoute(pageRange(b.page-1)[0]),'صفحهٔ قبل'):''}${b.page<604?link(studyRoute(pageRange(b.page+1)[0]),'صفحهٔ بعد'):''}</div>
     <p>${completed?'✅ تکمیل‌شده؛ ابزارهای تمرین همچنان فعال‌اند.':'با لمس کلمه، آن را پنهان یا آشکار کن.'}</p>
-    <p class="muted">صوت فعلاً در دسترس نیست.</p>
-    <div class="row study-toolbar">${btn('studyPrev','آیهٔ قبل')}${btn('studyNext','آیهٔ بعد')}${btn('revealWords','👁 نمایش کلمات')}<label><span><input type="checkbox" id="tr" ${A.prefs.tr?'checked':''}> نمایش ترجمه</span></label></div>
+    <div class="row study-toolbar">${btn('studyPrev','آیهٔ قبل')}${btn('studyNext','آیهٔ بعد')}${btn('studyPlay','▶️ پخش آیه')}${btn('stop','⏹ توقف')}${btn('revealWords','👁 نمایش کلمات')}<label><span><input type="checkbox" id="tr" ${A.prefs.tr?'checked':''}> نمایش ترجمه</span></label></div>
+    <p class="muted">صوت: <a href="https://quran.foundation/" target="_blank" rel="noopener noreferrer">Quran Foundation</a> · قاری: ${esc(voices[Number(A.prefs.voice)===1?1:0])}؛ انتخاب قاری در بخش قرائت.</p>
     <form id="practice" class="card"><p class="muted">سطرها تقریبی‌اند؛ ترجمهٔ کامل آیه زیر هر سطر مربوط به آن تکرار می‌شود.</p><div class="study-page mushaf-page">${linesView(b.page,b.ids,true)}</div>
     <button class="primary">${completed?'✅ ثبت تمرین دوباره':'✅ تکمیل حفظ این صفحه'}</button></form></div>`;
   focusStudy(b.ids[n]?n:0,requested>=0&&!startOfSurah);
@@ -647,7 +677,7 @@ function focusStudy(index,scroll=true){
   const selected=items.filter(item=>Number(item.dataset.studyIndex)===index),item=selected[0];
   if(!item)return;
   selected.forEach(part=>part.classList.add('active'));
-  form.dataset.cursor=String(index);
+  stop();form.dataset.cursor=String(index);
   $('[data-act="studyPlay"]').dataset.verse=String(section.ids[index]);
   $('[data-act="studyPrev"]').disabled=index===0;
   $('[data-act="studyNext"]').disabled=index===section.ids.length-1;
@@ -755,6 +785,7 @@ document.addEventListener('change',async e=>{
 
   if(id==='rank-period'||id==='rank-category'){if(id==='rank-period')rankPeriod=el.value;else rankCategory=el.value;await draw();return;}
 if(id==='palette'){try{await change(a=>{a.prefs.palette=el.value});theme()}catch(ex){err(ex)}return;}
+  if(id==='voice'){try{stop();await change(a=>{a.prefs.voice=Number(el.value)});$('#voice-credit').textContent=voices[Number(el.value)]}catch(ex){err(ex)}return;}
   if(!['size','tr'].includes(id))return;
   const value=id==='tr'?el.checked:Number(el.value);
   try{
@@ -859,6 +890,8 @@ document.addEventListener('click',async e=>{
       case 'theme':await change(a=>{a.prefs.dark=!a.prefs.dark});theme();break;
       case 'prev':await selectVerse(id-1);break;
       case 'next':await selectVerse(id+1);break;
+      case 'play':await play(id);break;
+      case 'studyPlay':await play(Number(b.dataset.verse));break;
       case 'studyPrev':focusStudy(Number($('#practice').dataset.cursor)-1);break;
       case 'studyNext':focusStudy(Number($('#practice').dataset.cursor)+1);break;
       case 'hideWord':
