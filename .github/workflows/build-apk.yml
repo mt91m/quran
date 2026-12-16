@@ -1,0 +1,57 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Create Android project
+        shell: bash
+        run: |
+          npm install --global cordova@12
+          cordova create "$RUNNER_TEMP/quran-android" ir.mahdiyartayefi.hamrahmoshaf "همراه مصحف"
+          cp index.html style.css app.js data.js quran-simple.txt fa.makarem.txt sw.js "$RUNNER_TEMP/quran-android/www/"
+          cat > "$RUNNER_TEMP/quran-android/config.xml" <<'EOF'
+          <?xml version='1.0' encoding='utf-8'?>
+          <widget id="ir.mahdiyartayefi.hamrahmoshaf" version="1.1.0" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0">
+              <name>همراه مصحف</name>
+              <description>قرائت، حفظ و ختم قرآن</description>
+              <author>مهدیار طایفی</author>
+              <content src="index.html" />
+              <access origin="https://verses.quran.foundation" />
+              <access origin="https://verses.quran.com" />
+              <allow-intent href="https://*/*" />
+              <allow-intent href="mailto:*" />
+              <preference name="scheme" value="https" />
+              <preference name="hostname" value="localhost" />
+              <preference name="AndroidXEnabled" value="true" />
+          </widget>
+          EOF
+          cd "$RUNNER_TEMP/quran-android"
+          cordova platform add android@14.0.1
+          cordova build android --debug
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: hamrah-moshaf-android-debug
+          path: ${{ runner.temp }}/quran-android/platforms/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
