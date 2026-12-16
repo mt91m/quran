@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build signed Android APK
 
 on:
   workflow_dispatch:
@@ -30,6 +30,8 @@ jobs:
           npm install --global cordova@12
           cordova create "$RUNNER_TEMP/quran-android" ir.mahdiyartayefi.hamrahmoshaf "همراه مصحف"
           cp index.html style.css app.js data.js quran-simple.txt fa.makarem.txt sw.js "$RUNNER_TEMP/quran-android/www/"
+          mkdir -p "$RUNNER_TEMP/quran-android/res/icons"
+          cp icon.png "$RUNNER_TEMP/quran-android/res/icons/source.png"
           cat > "$RUNNER_TEMP/quran-android/config.xml" <<'EOF'
           <?xml version='1.0' encoding='utf-8'?>
           <widget id="ir.mahdiyartayefi.hamrahmoshaf" version="1.1.0" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0">
@@ -44,14 +46,41 @@ jobs:
               <preference name="scheme" value="https" />
               <preference name="hostname" value="localhost" />
               <preference name="AndroidXEnabled" value="true" />
+              <platform name="android">
+                  <icon density="ldpi" src="res/icons/ldpi.png" />
+                  <icon density="mdpi" src="res/icons/mdpi.png" />
+                  <icon density="hdpi" src="res/icons/hdpi.png" />
+                  <icon density="xhdpi" src="res/icons/xhdpi.png" />
+                  <icon density="xxhdpi" src="res/icons/xxhdpi.png" />
+                  <icon density="xxxhdpi" src="res/icons/xxxhdpi.png" />
+              </platform>
           </widget>
           EOF
           cd "$RUNNER_TEMP/quran-android"
+          npm install --no-save sharp@0.33.5
+          node -e 'const sharp=require("sharp"); Promise.all(Object.entries({ldpi:36,mdpi:48,hdpi:72,xhdpi:96,xxhdpi:144,xxxhdpi:192}).map(([density,size])=>sharp("res/icons/source.png").resize(size,size).png().toFile(`res/icons/${density}.png`))).catch(error=>{console.error(error);process.exitCode=1})'
           cordova platform add android@14.0.1
-          cordova build android --debug
+          cordova build android --release -- --packageType=apk
+      - name: Sign and verify APK
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64" && test -n "$STORE_PASSWORD" && test -n "$KEY_PASSWORD" || { echo 'Android signing secrets are missing'; exit 1; }
+          keystore="$RUNNER_TEMP/hamrah-release.jks"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          unsigned="$RUNNER_TEMP/quran-android/platforms/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          "$tools/zipalign" -f -p 4 "$unsigned" "$RUNNER_TEMP/hamrah-aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias hamrah --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$RUNNER_TEMP/hamrah-moshaf-release.apk" "$RUNNER_TEMP/hamrah-aligned.apk"
+          "$tools/apksigner" verify --verbose "$RUNNER_TEMP/hamrah-moshaf-release.apk"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: hamrah-moshaf-android-debug
-          path: ${{ runner.temp }}/quran-android/platforms/android/app/build/outputs/apk/debug/*.apk
+          name: hamrah-moshaf-android-release
+          path: ${{ runner.temp }}/hamrah-moshaf-release.apk
           if-no-files-found: error
